@@ -160,7 +160,6 @@ class SNARIMAX(time_series.base.Forecaster):
 
     Examples
     --------
-
     >>> import datetime as dt
     >>> from river import datasets
     >>> from river import time_series
@@ -264,12 +263,16 @@ class SNARIMAX(time_series.base.Forecaster):
 
     References
     ----------
-    [^1]: [ARMA - Wikipedia](https://www.wikiwand.com/en/Autoregressive%E2%80%93moving-average_model)
-    [^2]: [NARX - Wikipedia](https://www.wikiwand.com/en/Nonlinear_autoregressive_exogenous_model)
+    [^1]: [ARMA - Wikipedia](https://en.wikipedia.org/wiki/Autoregressive_moving-average_model)
+    [^2]: [NARX - Wikipedia](https://en.wikipedia.org/wiki/Nonlinear_autoregressive_exogenous_model)
     [^3]: [ARIMA - Forecasting: Principles and Practice](https://otexts.com/fpp2/arima.html)
-    [^4]: [Anava, O., Hazan, E., Mannor, S. and Shamir, O., 2013, June. Online learning for time series prediction. In Conference on learning theory (pp. 172-184)](https://arxiv.org/pdf/1302.6927.pdf)
+    [^4]: [Anava, O., Hazan, E., Mannor, S. and Shamir, O., 2013, June. Online learning for time series prediction. In Conference on learning theory (pp. 172-184)](https://proceedings.mlr.press/v30/Anava13.html)
 
     """
+
+    @classmethod
+    def _unit_test_params(cls):
+        yield {"p": 1, "d": 0, "q": 0}
 
     def __init__(
         self,
@@ -300,34 +303,33 @@ class SNARIMAX(time_series.base.Forecaster):
         self.errors: collections.deque[float] = collections.deque(maxlen=max(q, m * sq))
 
     def _add_lag_features(self, x, Y, errors):
-        if x is None:
-            x = {}
+        x = {} if x is None else x.copy()
 
         # AR
         for t in range(self.p):
             try:
-                x[f"y-{t+1}"] = Y[t]
+                x[f"y-{t + 1}"] = Y[t]
             except IndexError:
                 break
 
         # Seasonal AR
         for t in range(self.m - 1, self.m * self.sp, self.m):
             try:
-                x[f"sy-{t+1}"] = Y[t]
+                x[f"sy-{t + 1}"] = Y[t]
             except IndexError:
                 break
 
         # MA
         for t in range(self.q):
             try:
-                x[f"e-{t+1}"] = errors[t]
+                x[f"e-{t + 1}"] = errors[t]
             except IndexError:
                 break
 
         # Seasonal MA
         for t in range(self.m - 1, self.m * self.sq, self.m):
             try:
-                x[f"se-{t+1}"] = errors[t]
+                x[f"se-{t + 1}"] = errors[t]
             except IndexError:
                 break
 

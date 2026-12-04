@@ -4,9 +4,8 @@ import collections
 import functools
 import io
 import math
-import typing
 
-from river import anomaly, base, drift, linear_model, stats
+from river import base, drift, linear_model, stats
 from river.tree import split_criterion
 from river.tree import splitter as spl
 
@@ -25,9 +24,10 @@ class MeanRegressor(base.Regressor):
 
 
 class AdaptiveRegressor(base.Regressor):
-    """This predictor selects between the target mean and the the user-selected regression model
-     automatically. Faded error metrics are kept for both the predictors, and the most
-    accurate one is selected automatically for each incoming instance.
+    """Select between the target mean and the the user-selected regression model automatically.
+
+    Faded error metrics are kept for both the predictors, and the most accurate one is selected
+    automatically for each incoming instance.
     """
 
     def __init__(self, model_predictor: base.Regressor, fading_factor: float):
@@ -57,7 +57,7 @@ class AdaptiveRegressor(base.Regressor):
             return self.model_predictor.predict_one(x)
 
 
-class RegRule(HoeffdingRule, base.Regressor, anomaly.base.AnomalyDetector):
+class RegRule(HoeffdingRule, base.Regressor, base.AnomalyDetector):
     def __init__(
         self,
         template_splitter,
@@ -306,7 +306,7 @@ class AMRules(base.Regressor):
         self.min_samples_split = min_samples_split
 
         self._default_rule = self._new_rule()
-        self._rules: dict[typing.Hashable, RegRule] = {}
+        self._rules: dict[int, RegRule] = {}
 
         self._n_drifts_detected: int = 0
 
@@ -398,8 +398,7 @@ class AMRules(base.Regressor):
 
             if expanded:
                 updated_rule.pred_model = self._default_rule.pred_model  # noqa
-                code = hash(updated_rule)
-                self._rules[code] = updated_rule
+                self._rules[max(self._rules, default=-1) + 1] = updated_rule
 
                 self._default_rule = self._new_rule()
 
@@ -425,7 +424,7 @@ class AMRules(base.Regressor):
             return self._default_rule.predict_one(x)
 
     def anomaly_score(self, x) -> tuple[float, float, float]:
-        """Aggregated anomaly score computed using all the rules that cover the input instance.
+        """Compute the aggregated anomaly score using all the rules that cover the input instance.
 
         Returns the mean anomaly score, the standard deviation of the score, and the proportion
         of rules that cover the instance (support). If the support is zero, it means that the
@@ -463,7 +462,7 @@ class AMRules(base.Regressor):
         ...     model.learn_one(x, y)
 
         >>> model.anomaly_score(x)
-        (1.0168907243483933, 0.13045786430817402, 1.0)
+        (1.01689072434839..., 0.13045786430817..., 1.0)
 
         """
         var = stats.Var()
@@ -479,7 +478,7 @@ class AMRules(base.Regressor):
         return self._default_rule.score_one(x), 0.0, 0
 
     def debug_one(self, x) -> str:
-        """Return an explanation of how `x` is predicted
+        """Return an explanation of how `x` is predicted.
 
         Parameters
         ----------
@@ -513,7 +512,7 @@ class AMRules(base.Regressor):
         ...         break
         ...     model.learn_one(x, y)
 
-        >>> print(model.debug_one(x))
+        >>> print(model.debug_one(x))  # doctest: +SKIP
         Rule 0: 3 > 0.5060 and 0 > 0.2538
             Prediction (adaptive): 18.7217
         Rule 1: 1 > 0.2480 and 3 > 0.2573

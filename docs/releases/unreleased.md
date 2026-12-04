@@ -1,19 +1,35 @@
 # Unreleased
 
-## base
+## Breaking changes
 
-- The `tags` and `more_tags` properties of `base.Estimator` are now both a set of strings.
-- The `base` module is now fully type-annotated. Some type hints have changed, but this does not impact the behaviour of the code. For instance, the regression target is now indicated as a float instead of a Number.
-- `base.Ensemble`, `base.Wrapper`, and `base.WrapperEnsemble` became generic with regard to the type they encapsulate.
+- Removed the combined mini-batch and supervised transformer base classes. Protocols under `base.typing` now describe these capabilities.
+- Added `base.unwrap_estimator` to access the terminal estimator in a nested composite estimator.
 
-## misc
+## Dependencies
 
-- The `misc` module is now fully type-annotated.
+- Polars support now requires version 2. Install it with `pip install "river[polars]"`.
 
-## neighbors
+## compose
 
-- Remove the `itertools.cycle` usage from the `neighbors.ann.SWINN` search engine, as pickling `cycle` objects will not be supported anymore, starting from Python 3.14. This change has no effect from the user standpoint, as the 'cycle' usage was more of a gimmick than a necessity.
+- Strict typing for `compose`.
+- Pipelines now build their execution plans during construction. One-observation learning and prediction performance is unchanged or faster.
+- Fixed `Select.transform_many` to preserve rows and the pandas index when selecting zero columns.
 
-## feature selection
+## linear_model
 
-- `feature_selection.SelectKBest` now supports `use_abs` parameter for the absolute value of the score statistics.
+- Fixed `BayesianLinearRegression` to use `alpha` as the prior precision, retain the prior during smoothing, and keep online and mini-batch learning finite and consistent with absent or collinear features.
+
+## preprocessing
+
+- Fixed negative or inaccurate batch variances in `StandardScaler.learn_many` for features with large offsets ([#2102](https://github.com/online-ml/river/issues/2102)).
+
+## stats
+
+- Fixed `Cov.revert` near the degrees-of-freedom boundary, including rolling covariance with fractional weights. `Cov` and `Var` now store normalized estimates to avoid overflow from growing sums.
+- Fixed `Mean` when merging very large weights and when removing observations with fractional weights.
+- Improved the supported numerical range of `PearsonCorr`, `Skew`, and `Kurtosis`.
+- Sped up copies of running statistics in regression trees, drift detectors, and grouped feature aggregations.
+
+## tree
+
+- The Rust-backed `tree.HoeffdingTreeClassifier`, along with ensembles such as `forest.ARFClassifier`, no longer leaves its leaves permanently switched off when one class dominates. Leaves continue learning and can split again when appropriate, restoring the behaviour of version 0.26.1.

@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Sequence
 
 __all__ = ["humanize_bytes", "print_table"]
 
 
 def print_table(
-    headers: list[str],
-    columns: list[list[str]],
-    order: list[int] | None = None,
-):
-    """Pretty-prints a table.
+    headers: Sequence[str],
+    columns: Sequence[Sequence[str]],
+    order: Iterable[int] | None = None,
+) -> str:
+    """Pretty-print a table.
 
     Parameters
     ----------
@@ -25,7 +26,6 @@ def print_table(
         are given.
 
     """
-
     # Check inputs
     if len(headers) != len(columns):
         raise ValueError("there must be as many headers as columns")
@@ -57,7 +57,7 @@ def print_table(
 
 
 def humanize_bytes(n_bytes: int) -> str:
-    """Returns a human-friendly byte size.
+    """Return a human-friendly byte size.
 
     Parameters
     ----------

@@ -17,6 +17,9 @@ class AdditiveLevel(Component):
         super().__init__([], maxlen=2)
         self.alpha = alpha
 
+    def __reduce__(self):
+        return self.__class__, (self.alpha,), None, iter(self)
+
     def update(self, y, trend, season):
         self.append(
             self.alpha * (y - (season[-season.seasonality] if season else 0))
@@ -28,6 +31,9 @@ class MultiplicativeLevel(Component):
     def __init__(self, alpha):
         super().__init__([], maxlen=2)
         self.alpha = alpha
+
+    def __reduce__(self):
+        return self.__class__, (self.alpha,), None, iter(self)
 
     def update(self, y, trend, season):
         self.append(
@@ -41,6 +47,9 @@ class Trend(Component):
         super().__init__([], maxlen=2)
         self.beta = beta
 
+    def __reduce__(self):
+        return self.__class__, (self.beta,), None, iter(self)
+
     def update(self, y, level):
         self.append(self.beta * (level[-1] - level[-2]) + (1 - self.beta) * self[-1])
 
@@ -50,6 +59,9 @@ class AdditiveSeason(Component):
         super().__init__([], maxlen=seasonality + 1)
         self.gamma = gamma
         self.seasonality = seasonality
+
+    def __reduce__(self):
+        return self.__class__, (self.gamma, self.seasonality), None, iter(self)
 
     def update(self, y, level, trend):
         self.append(
@@ -62,6 +74,9 @@ class MultiplicativeSeason(Component):
         super().__init__([], maxlen=seasonality + 1)
         self.gamma = gamma
         self.seasonality = seasonality
+
+    def __reduce__(self):
+        return self.__class__, (self.gamma, self.seasonality), None, iter(self)
 
     def update(self, y, level, trend):
         self.append(
@@ -107,8 +122,8 @@ class HoltWinters(time_series.base.Forecaster):
 
     Examples
     --------
-
     >>> from river import datasets
+    >>> from river import evaluate
     >>> from river import metrics
     >>> from river import time_series
 
@@ -124,7 +139,7 @@ class HoltWinters(time_series.base.Forecaster):
 
     >>> metric = metrics.MAE()
 
-    >>> time_series.evaluate(
+    >>> evaluate.evaluate(
     ...     dataset,
     ...     model,
     ...     metric,
@@ -145,11 +160,15 @@ class HoltWinters(time_series.base.Forecaster):
 
     References
     ----------
-    [^1]: [Exponential smoothing — Wikipedia](https://www.wikiwand.com/en/Exponential_smoothing)
+    [^1]: [Exponential smoothing — Wikipedia](https://en.wikipedia.org/wiki/Exponential_smoothing)
     [^2]: [Exponential smoothing — Forecasting: Principles and Practice](https://otexts.com/fpp2/expsmooth.html)
     [^3]: [What is Exponential Smoothing? — Engineering statistics handbook](https://www.itl.nist.gov/div898/handbook/pmc/section4/pmc43.htm)
 
     """
+
+    @classmethod
+    def _unit_test_params(cls):
+        yield {"alpha": 0.4}
 
     def __init__(
         self,
@@ -203,7 +222,10 @@ class HoltWinters(time_series.base.Forecaster):
         if self.trend is not None:
             self.trend.append(statistics.mean(diffs))
         if self.season is not None:
-            self.season.extend([y / self.level[-1] for y in self._first_values])
+            if self.multiplicative:
+                self.season.extend([y / self.level[-1] for y in self._first_values])
+            else:
+                self.season.extend([y - self.level[-1] for y in self._first_values])
 
         self._initialized = True
 

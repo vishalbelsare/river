@@ -3,14 +3,17 @@ from __future__ import annotations
 import collections
 import contextlib
 import copy
+import gc
 import inspect
-import itertools
 import logging
 import sys
+import threading
 import types
 import typing
+import warnings
 
-import typing_extensions
+from river.__version__ import __version__
+from river.exceptions import InconsistentVersionWarning
 
 
 class Base:
@@ -24,6 +27,45 @@ class Base:
 
     """
 
+    def __getstate__(self) -> typing.Any:
+        state = object.__getstate__(self)
+        if isinstance(state, tuple):
+            attributes, slots = state
+            attributes = {} if attributes is None else attributes.copy()
+            if type(self).__module__.startswith("river."):
+                attributes["_river_version"] = __version__
+            return attributes, slots
+
+        assert state is None or isinstance(state, dict)
+        state = {} if state is None else state.copy()
+        if type(self).__module__.startswith("river."):
+            state["_river_version"] = __version__
+        return state
+
+    def __setstate__(self, state: typing.Any) -> None:
+        if isinstance(state, tuple):
+            attributes, slots = state
+        else:
+            attributes, slots = state, {}
+        attributes = {} if attributes is None else attributes
+        assert isinstance(attributes, dict)
+        assert isinstance(slots, dict)
+        if type(self).__module__.startswith("river."):
+            # River started recording pickle versions in 0.27.0.
+            pickle_version = attributes.pop("_river_version", "unknown")
+            if pickle_version != __version__:
+                warnings.warn(
+                    InconsistentVersionWarning(
+                        estimator_name=self.__class__.__name__,
+                        current_river_version=__version__,
+                        original_river_version=pickle_version,
+                    ),
+                    stacklevel=2,
+                )
+        self.__dict__.update(attributes)
+        for name, value in slots.items():
+            setattr(self, name, value)
+
     def __str__(self) -> str:
         return self.__class__.__name__
 
@@ -32,7 +74,7 @@ class Base:
 
     @classmethod
     def _unit_test_params(cls) -> collections.abc.Iterator[dict[str, typing.Any]]:
-        """Instantiates an object with default arguments.
+        """Instantiate an object with default arguments.
 
         Most parameters of each object have a default value. However, this isn't always the case,
         in particular for meta-models where the wrapped model is typically not given a default
@@ -45,7 +87,6 @@ class Base:
 
     def _get_params(self) -> dict[str, typing.Any]:
         """Return the parameters that were used during initialization."""
-
         params = {}
 
         for name, param in inspect.signature(self.__init__).parameters.items():  # type: ignore
@@ -75,7 +116,7 @@ class Base:
 
     def clone(
         self, new_params: dict[str, typing.Any] | None = None, include_attributes: bool = False
-    ) -> typing_extensions.Self:
+    ) -> typing.Self:
         """Return a fresh estimator with the same parameters.
 
         The clone has the same parameters but has not been updated with any data.
@@ -98,7 +139,6 @@ class Base:
 
         Examples
         --------
-
         >>> from river import linear_model
         >>> from river import optim
 
@@ -150,6 +190,7 @@ class Base:
         Pipeline (
           StandardScaler (
             with_std=True
+            window_size=None
           ),
           LinearRegression (
             optimizer=SGD (
@@ -224,7 +265,6 @@ class Base:
 
         Examples
         --------
-
         >>> from river import linear_model
         >>> from river import optim
 
@@ -279,6 +319,7 @@ class Base:
         Pipeline (
           StandardScaler (
             with_std=True
+            window_size=None
           ),
           LinearRegression (
             optimizer=SGD (
@@ -354,41 +395,52 @@ class Base:
 
     @property
     def _raw_memory_usage(self) -> int:
-        """Return the memory usage in bytes."""
+        """Return the memory usage in bytes.
+
+        Uses :func:`gc.get_referents` to walk the object graph, which is the
+        canonical stdlib recipe referenced by ``sys.getsizeof``'s documentation.
+        Compared to a hand-rolled traversal, it handles ``__slots__`` instances,
+        arbitrary containers, and does not consume generators or other one-shot
+        iterators. NumPy data buffers and serialized Rust state are counted because
+        the garbage collector cannot traverse them.
+        """
+        import pickle
 
         import numpy as np
 
-        buffer: collections.deque[typing.Any] = collections.deque([self])
-        seen = set()
+        # Walking into these would drag in the whole interpreter (every class
+        # references its module, every function its globals, etc.).
+        blacklist = (type, types.ModuleType, types.FunctionType)
+
+        seen: set[int] = set()
         size = 0
-        while len(buffer) > 0:
-            obj = buffer.popleft()
-            obj_id = id(obj)
-            if obj_id in seen:
-                continue
-            size += sys.getsizeof(obj)
-            # Important mark as seen to gracefully handle self-referential objects
-            seen.add(obj_id)
-            if isinstance(obj, dict):
-                buffer.extend([k for k in obj.keys()])
-                buffer.extend([v for v in obj.values()])
-            elif hasattr(obj, "__dict__"):  # Save object contents
-                contents = vars(obj)
-                size += sys.getsizeof(contents)
-                buffer.extend([k for k in contents.keys()])
-                buffer.extend([v for v in contents.values()])
-            elif isinstance(obj, np.ndarray):
-                size += obj.nbytes
-            elif (
-                isinstance(obj, itertools.count)
-                or isinstance(obj, itertools.cycle)
-                or isinstance(obj, itertools.repeat)
-            ):
-                ...
-            elif hasattr(obj, "__iter__") and not (
-                isinstance(obj, str) or isinstance(obj, bytes) or isinstance(obj, bytearray)
-            ):
-                buffer.extend([i for i in obj])
+        pending: list[typing.Any] = [self]
+        while pending:
+            next_round: list[typing.Any] = []
+            for obj in pending:
+                if isinstance(obj, blacklist):
+                    continue
+                obj_id = id(obj)
+                if obj_id in seen:
+                    continue
+                seen.add(obj_id)
+                object_size = sys.getsizeof(obj)
+                if type(obj).__module__.startswith("river._river_rust."):
+                    try:
+                        object_size = max(
+                            object_size,
+                            len(pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)),
+                        )
+                    except (pickle.PickleError, TypeError):
+                        pass
+                    else:
+                        size += object_size
+                        continue
+                size += object_size
+                if isinstance(obj, np.ndarray):
+                    size += obj.nbytes
+                next_round.append(obj)
+            pending = gc.get_referents(*next_round)
 
         return size
 
@@ -400,29 +452,12 @@ class Base:
         return utils.pretty.humanize_bytes(self._raw_memory_usage)
 
 
-def _log_method_calls(
-    self: typing.Any,
-    name: str,
-    class_condition: typing.Callable[[typing.Any], bool],
-    method_condition: typing.Callable[[typing.Any], bool],
-) -> typing.Any:
-    method = object.__getattribute__(self, name)
-    if (
-        not name.startswith("_")
-        and inspect.ismethod(method)
-        and class_condition(self)
-        and method_condition(method)
-    ):
-        logging.debug(f"{self.__class__.__name__}.{name}")
-    return method
-
-
 @contextlib.contextmanager
 def log_method_calls(
     class_condition: typing.Callable[[typing.Any], bool] | None = None,
     method_condition: typing.Callable[[typing.Any], bool] | None = None,
 ) -> collections.abc.Iterator[None]:
-    """A context manager to log method calls.
+    """Provide a context manager to log method calls.
 
     All method calls will be logged by default. This behavior can be overridden by passing filtering
     functions.
@@ -474,21 +509,38 @@ def log_method_calls(
     >>> logs.close()
 
     """
-    old = Base.__getattribute__
     class_condition = class_condition or (lambda x: True)
     method_condition = method_condition or (lambda x: True)
-    Base.__getattribute__ = lambda self, name: _log_method_calls(  # type: ignore
-        self, name, class_condition, method_condition
-    )
+    previous_profile = sys.getprofile()
+    previous_thread_profile = threading.getprofile()
+
+    def profile(frame: types.FrameType, event: str, arg: object) -> None:
+        if previous_profile is not None and not getattr(
+            previous_profile, "_river_log_method_calls", False
+        ):
+            previous_profile(frame, event, arg)
+        if event != "call":
+            return
+        self = frame.f_locals.get("self")
+        name = frame.f_code.co_name
+        if not isinstance(self, Base) or name.startswith("_") or not class_condition(self):
+            return
+        method = getattr(self, name, None)
+        if inspect.ismethod(method) and method_condition(method):
+            logging.debug(f"{self.__class__.__name__}.{name}")
+
+    setattr(profile, "_river_log_method_calls", True)
+    sys.setprofile(profile)
+    threading.setprofile(profile)
     try:
         yield
     finally:
-        Base.__getattribute__ = old  # type: ignore
+        sys.setprofile(previous_profile)
+        threading.setprofile(previous_thread_profile)
 
 
 def _repr_obj(obj: typing.Any, show_modules: bool = False, depth: int = 0) -> str:
     """Return a pretty representation of an object."""
-
     rep = f"{obj.__class__.__name__} ("
     if show_modules:
         rep = f"{obj.__class__.__module__}.{rep}"

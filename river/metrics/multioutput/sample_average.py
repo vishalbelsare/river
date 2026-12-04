@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from river import metrics, stats, utils
+from river import base, metrics, stats
+from river.base.estimator import unwrap_estimator
 from river.metrics.multioutput.base import MultiOutputMetric
 
 __all__ = ["SampleAverage"]
@@ -19,7 +20,6 @@ class SampleAverage(MultiOutputMetric, metrics.base.WrapperMetric):
 
     Examples
     --------
-
     >>> from river import metrics
 
     >>> y_true = [
@@ -51,8 +51,8 @@ class SampleAverage(MultiOutputMetric, metrics.base.WrapperMetric):
 
     def works_with(self, model) -> bool:
         if isinstance(self.metric, metrics.base.ClassificationMetric):
-            return utils.inspect.ismoclassifier(model)
-        return utils.inspect.ismoregressor(model)
+            return isinstance(unwrap_estimator(model), base.MultiLabelClassifier)
+        return isinstance(unwrap_estimator(model), base.MultiTargetRegressor)
 
     def update(self, y_true, y_pred, w=1.0):
         metric = self.metric.clone()

@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-from river import anomaly, proba, utils
+from river import base, proba, utils
 
 
-class GaussianScorer(anomaly.base.SupervisedAnomalyDetector):
-    """Univariate Gaussian anomaly detector.
+class GaussianScorer(base.SupervisedAnomalyDetector):
+    r"""Univariate Gaussian anomaly detector.
 
     This is a supervised anomaly detector. It fits a Gaussian distribution to the target values.
     The anomaly score is then computed as so:
 
-    $$score = 2 \\mid CDF(y) - 0.5 \\mid$$
+    $$score = 2 \mid CDF(y) - 0.5 \mid$$
 
     This makes it so that the anomaly score is between 0 and 1.
 
@@ -24,7 +24,6 @@ class GaussianScorer(anomaly.base.SupervisedAnomalyDetector):
 
     Examples
     --------
-
     >>> import random
     >>> from river import anomaly
 
@@ -51,7 +50,7 @@ class GaussianScorer(anomaly.base.SupervisedAnomalyDetector):
     def __init__(self, window_size=None, grace_period=100):
         self.window_size = window_size
         self.gaussian = (
-            utils.Rolling(proba.Gaussian(), window_size=self.window_size)
+            utils.Rolling(proba.Gaussian, window_size=window_size)
             if window_size
             else proba.Gaussian()
         )

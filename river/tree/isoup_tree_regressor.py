@@ -10,7 +10,7 @@ from .split_criterion import IntraClusterVarianceReductionSplitCriterion
 from .splitter import Splitter
 
 
-class iSOUPTreeRegressor(tree.HoeffdingTreeRegressor, base.MultiTargetRegressor):
+class ISOUPTreeRegressor(tree.HoeffdingTreeRegressor, base.MultiTargetRegressor):
     """Incremental Structured Output Prediction Tree (iSOUP-Tree) for multi-target regression.
 
     This is an implementation of the iSOUP-Tree proposed by A. Osojnik, P. Panov, and
@@ -80,7 +80,6 @@ class iSOUPTreeRegressor(tree.HoeffdingTreeRegressor, base.MultiTargetRegressor)
 
     Examples
     --------
-
     >>> import numbers
     >>> from river import compose
     >>> from river import datasets
@@ -95,7 +94,7 @@ class iSOUPTreeRegressor(tree.HoeffdingTreeRegressor, base.MultiTargetRegressor)
     >>> num = compose.SelectType(numbers.Number) | preprocessing.MinMaxScaler()
     >>> cat = compose.SelectType(str) | preprocessing.OneHotEncoder()
 
-    >>> model = tree.iSOUPTreeRegressor(
+    >>> model = tree.ISOUPTreeRegressor(
     ...     grace_period=100,
     ...     leaf_prediction='model',
     ...     leaf_model={
@@ -177,8 +176,9 @@ class iSOUPTreeRegressor(tree.HoeffdingTreeRegressor, base.MultiTargetRegressor)
         return IntraClusterVarianceReductionSplitCriterion(min_samples_split=self.min_samples_split)
 
     def _new_leaf(self, initial_stats=None, parent=None):
-        """Create a new learning node. The type of learning node depends on
-        the tree configuration.
+        """Create a new learning node.
+
+        The type of learning node depends on the tree configuration.
         """
         if parent is not None:
             depth = parent.depth + 1

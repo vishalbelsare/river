@@ -2,14 +2,22 @@ from __future__ import annotations
 
 import collections
 import math
+import typing
 
+import narwhals.stable.v2 as nw
 import numpy as np
-import pandas as pd
 from scipy import sparse
 
+from river import utils
 from river.base import tags
+from river.base.typing import ClfTarget, FeatureName
 
 from . import base
+
+if typing.TYPE_CHECKING:
+    import pandas as pd
+    from narwhals.stable.v2.typing import IntoDataFrame, IntoSeries
+    from numpy.typing import NDArray
 
 __all__ = ["MultinomialNB"]
 
@@ -38,7 +46,6 @@ class MultinomialNB(base.BaseNB):
 
     Examples
     --------
-
     >>> import pandas as pd
     >>> from river import compose
     >>> from river import feature_extraction
@@ -102,10 +109,8 @@ class MultinomialNB(base.BaseNB):
     0  0.373272  0.294931  0.331797
     1  0.160396  0.126733  0.712871
 
-    >>> model.predict_many(unseen)
-    0    maybe
-    1      yes
-    dtype: object
+    >>> model.predict_many(unseen).tolist()
+    ['maybe', 'yes']
 
     References
     ----------
@@ -113,17 +118,20 @@ class MultinomialNB(base.BaseNB):
 
     """
 
-    def __init__(self, alpha=1.0):
+    def __init__(self, alpha: float = 1.0):
         self.alpha = alpha
-        self.class_counts = collections.Counter()
-        self.feature_counts = collections.defaultdict(collections.Counter)
-        self.class_totals = collections.Counter()
+        self.class_counts: collections.Counter[ClfTarget] = collections.Counter()
+        self.feature_counts = typing.cast(
+            "collections.defaultdict[FeatureName, dict[ClfTarget, float]]",
+            collections.defaultdict(collections.Counter),
+        )
+        self.class_totals = typing.cast("dict[ClfTarget, float]", collections.Counter())
 
-    def _more_tags(self):
+    def _more_tags(self) -> set[str]:
         return {tags.POSITIVE_INPUT}
 
-    def learn_one(self, x, y):
-        """Updates the model with a single observation.
+    def learn_one(self, x: dict[FeatureName, float], y: ClfTarget) -> None:
+        """Update the model with a single observation.
 
         Parameters
         ----------
@@ -140,19 +148,19 @@ class MultinomialNB(base.BaseNB):
             self.class_totals.update({y: frequency})
 
     @property
-    def classes_(self):
+    def classes_(self) -> list[ClfTarget]:
         return list(self.class_counts.keys())
 
     @property
-    def n_terms(self):
+    def n_terms(self) -> int:
         return len(self.feature_counts)
 
-    def p_feature_given_class(self, f, c):
+    def p_feature_given_class(self, f: FeatureName, c: ClfTarget) -> float:
         num = self.feature_counts.get(f, {}).get(c, 0.0) + self.alpha
         den = self.class_totals[c] + self.alpha * self.n_terms
         return num / den
 
-    def p_class(self, c) -> float:
+    def p_class(self, c: ClfTarget) -> float:
         return self.class_counts[c] / sum(self.class_counts.values())
 
     def p_class_many(self) -> pd.DataFrame:
@@ -160,8 +168,8 @@ class MultinomialNB(base.BaseNB):
             self.class_counts.values()
         )
 
-    def joint_log_likelihood(self, x):
-        """Computes the joint log likelihood of input features.
+    def joint_log_likelihood(self, x: dict[FeatureName, float]) -> dict[ClfTarget, float]:
+        """Compute the joint log likelihood of input features.
 
         Parameters
         ----------
@@ -181,7 +189,25 @@ class MultinomialNB(base.BaseNB):
             for c in self.classes_
         }
 
-    def learn_many(self, X: pd.DataFrame, y: pd.Series):
+    @staticmethod
+    def _one_hot_targets(y: IntoSeries) -> tuple[sparse.csr_matrix, NDArray[np.object_]]:
+        y = utils.dataframe.into_series(y)
+        y_np = np.asarray(y.to_numpy())
+        raw_classes = np.unique(y_np)
+        classes = np.asarray([str(c) for c in raw_classes], dtype=object)
+        indices = np.searchsorted(raw_classes, y_np)
+        rows = np.arange(len(y_np))
+        data: NDArray[np.int64] = np.ones(len(y_np), dtype=np.int64)
+        return sparse.csr_matrix((data, (indices, rows)), shape=(len(classes), len(y_np))), classes
+
+    @staticmethod
+    def _as_sparse_matrix(X: nw.DataFrame[IntoDataFrame]) -> sparse.csr_matrix:
+        native = X.to_native()
+        if hasattr(native, "sparse"):
+            return sparse.csr_matrix(native.sparse.to_coo())
+        return sparse.csr_matrix(utils.dataframe.to_numpy(X))
+
+    def learn_many(self, X: IntoDataFrame, y: IntoSeries) -> None:
         """Learn from a batch of count vectors.
 
         Parameters
@@ -192,16 +218,17 @@ class MultinomialNB(base.BaseNB):
             Target classes.
 
         """
-        y = base.one_hot_encode(y)
-        columns, classes = X.columns, y.columns
-        y = sparse.csc_matrix(y.sparse.to_coo()).T
+        X = utils.dataframe.into_frame(X)
+        y_one_hot, classes = self._one_hot_targets(y)
+        columns = X.columns
 
-        self.class_counts.update({c: count.item() for c, count in zip(classes, y.sum(axis=1))})
+        self.class_counts.update(
+            {c: int(count.item()) for c, count in zip(classes, y_one_hot.sum(axis=1))}
+        )
 
-        if hasattr(X, "sparse"):
-            X = sparse.csr_matrix(X.sparse.to_coo())
+        X_matrix = self._as_sparse_matrix(X)
 
-        fc = y @ X
+        fc = y_one_hot @ X_matrix
 
         self.class_totals.update({c: count.item() for c, count in zip(classes, fc.sum(axis=1))})
 
@@ -219,32 +246,23 @@ class MultinomialNB(base.BaseNB):
                 for f, count in dict_count.items():
                     self.feature_counts[f].update(count)
 
-    def _feature_log_prob(self, columns: list, known: list, unknown: list) -> pd.DataFrame:
-        """Compute log probabilities of input features.
+    def _feature_log_prob(self, columns: list[str]) -> NDArray[np.float64]:
+        classes = self.classes_
+        smooth_cc = np.array(
+            [self.class_totals[c] + self.alpha * self.n_terms for c in classes],
+            dtype=float,
+        )
+        feature_log_prob: NDArray[np.float64] = np.empty((len(columns), len(classes)), dtype=float)
+        for i, f in enumerate(columns):
+            smooth_fc = np.array(
+                [self.feature_counts.get(f, {}).get(c, 0.0) + self.alpha for c in classes],
+                dtype=float,
+            )
+            feature_log_prob[i] = np.log(smooth_fc) - np.log(smooth_cc)
+        return feature_log_prob
 
-        Parameters
-        ----------
-        columns
-            List of input features.
-        known
-            List of input features that are part of the vocabulary.
-        unknown
-            List of input features that are not part the vocabulary.
-
-        Returns
-        -------
-        Log probabilities of input features.
-
-        """
-        smooth_fc = np.log(base.from_dict(self.feature_counts).fillna(0).T[known] + self.alpha)
-        smooth_fc[unknown] = np.log(self.alpha)
-
-        smooth_cc = np.log(base.from_dict(self.class_totals) + self.alpha * self.n_terms)
-
-        return smooth_fc.subtract(smooth_cc.values, axis="rows")[columns].T
-
-    def joint_log_likelihood_many(self, X: pd.DataFrame) -> pd.DataFrame:
-        """Computes the joint log likelihood of input features.
+    def joint_log_likelihood_many(self, X: IntoDataFrame) -> IntoDataFrame:
+        """Compute the joint log likelihood of input features.
 
         Parameters
         ----------
@@ -256,24 +274,15 @@ class MultinomialNB(base.BaseNB):
         Input samples joint log likelihood.
 
         """
-        index, columns = X.index, X.columns
-        known, unknown = [], []
+        X = utils.dataframe.into_frame(X)
+        columns = X.columns
 
         if not self.class_counts or not self.feature_counts:
-            return pd.DataFrame(index=index)
+            return utils.dataframe.to_native_frame(np.empty((len(X), 0)), columns=[], like=X)
 
-        for f in columns:
-            if f in self.feature_counts:
-                known.append(f)
-            else:
-                unknown.append(f)
+        X_matrix = self._as_sparse_matrix(X)
+        classes = self.classes_
+        jll = X_matrix @ self._feature_log_prob(columns=columns)
+        jll = np.asarray(jll) + np.log(np.array([self.p_class(c) for c in classes], dtype=float))
 
-        if hasattr(X, "sparse"):
-            X = sparse.csr_matrix(X.sparse.to_coo())
-
-        return pd.DataFrame(
-            X @ self._feature_log_prob(columns=columns, known=known, unknown=unknown)
-            + np.log(self.p_class_many()).values,
-            index=index,
-            columns=self.class_totals.keys(),
-        )
+        return utils.dataframe.to_native_frame(jll, columns=classes, like=X)

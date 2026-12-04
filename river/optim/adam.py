@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import collections
+import math
+import typing
 
 import numpy as np
 
 from river import optim, utils
+from river.optim.base import DictLike, VectorLike
 
 __all__ = ["Adam"]
 
@@ -26,7 +29,6 @@ class Adam(optim.base.Optimizer):
 
     Examples
     --------
-
     >>> from river import datasets
     >>> from river import evaluate
     >>> from river import linear_model
@@ -47,25 +49,35 @@ class Adam(optim.base.Optimizer):
 
     References
     ----------
-    [^1]: [Kingma, D.P. and Ba, J., 2014. Adam: A method for stochastic optimization. arXiv preprint arXiv:1412.6980.](https://arxiv.org/pdf/1412.6980.pdf)
+    [^1]: [Kingma, D.P. and Ba, J., 2015. Adam: A method for stochastic optimization. In Third International Conference on Learning Representations (ICLR 2005)](https://arxiv.org/pdf/1412.6980.pdf)
 
     """
 
-    def __init__(self, lr=0.1, beta_1=0.9, beta_2=0.999, eps=1e-8) -> None:
+    def __init__(
+        self,
+        lr: int | float | optim.base.Scheduler = 0.1,
+        beta_1: float = 0.9,
+        beta_2: float = 0.999,
+        eps: float = 1e-8,
+    ) -> None:
         super().__init__(lr)
         self.beta_1 = beta_1
         self.beta_2 = beta_2
         self.eps = eps
-        self.m = None
-        self.v = None
+        # `m`/`v` are dual-mode: a `defaultdict` of floats on the `learn_one` path, or an
+        # array-like (`np.ndarray`/`VectorDict`) on the `learn_many` path. The two modes support
+        # disjoint operations (keyed access vs. elementwise arithmetic), so there is no single
+        # static type that fits both — these are genuinely dynamic, hence `Any`.
+        self.m: typing.Any = None
+        self.v: typing.Any = None
 
-    def _step_with_dict(self, w, g):
+    def _step_with_dict(self, w: DictLike, g: DictLike) -> DictLike:
         if self.m is None:
             self.m = collections.defaultdict(float)
             self.v = collections.defaultdict(float)
 
         # Correct bias for `v`
-        lr = self.learning_rate * (1 - self.beta_2 ** (self.n_iterations + 1)) ** 0.5
+        lr = self.learning_rate * math.sqrt(1 - self.beta_2 ** (self.n_iterations + 1))
         # Correct bias for `m`
         lr /= 1 - self.beta_1 ** (self.n_iterations + 1)
 
@@ -76,7 +88,7 @@ class Adam(optim.base.Optimizer):
 
         return w
 
-    def _step_with_vector(self, w, g):
+    def _step_with_vector(self, w: VectorLike, g: VectorLike) -> VectorLike:
         if self.m is None:
             if isinstance(w, np.ndarray):
                 self.m = np.zeros_like(w)
@@ -85,11 +97,15 @@ class Adam(optim.base.Optimizer):
                 self.m = utils.VectorDict()
                 self.v = utils.VectorDict()
 
-        lr = self.learning_rate * (1 - self.beta_2 ** (self.n_iterations + 1)) ** 0.5
+        lr = self.learning_rate * math.sqrt(1 - self.beta_2 ** (self.n_iterations + 1))
         lr /= 1 - self.beta_1 ** (self.n_iterations + 1)
 
-        self.m = self.beta_1 * self.m + (1 - self.beta_1) * g
-        self.v = self.beta_2 * self.v + (1 - self.beta_2) * g**2
+        if isinstance(g, utils.VectorDict):
+            self.m.update_ema(g, self.beta_1)
+            self.v.update_ema(g, self.beta_2, square=True)
+        else:
+            self.m = self.beta_1 * self.m + (1 - self.beta_1) * g
+            self.v = self.beta_2 * self.v + (1 - self.beta_2) * g**2
         w -= lr * self.m / (self.v**0.5 + self.eps)
 
         return w

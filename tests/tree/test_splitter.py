@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+import math
+import pickle
+
+import pytest
+
+from river import datasets, tree
+from river.datasets import synth
+from river.tree.utils import GradHess, GradHessStats
+
+
+def get_regression_data():
+    return iter(synth.Friedman(seed=42).take(200))
+
+
+@pytest.mark.parametrize(
+    "dataset, splitter",
+    [
+        (datasets.Phishing(), tree.splitter.ExhaustiveSplitter()),
+        (datasets.Phishing(), tree.splitter.HistogramSplitter()),
+        (datasets.Phishing(), tree.splitter.GaussianSplitter()),
+    ],
+)
+def test_class_splitter(dataset, splitter):
+    model = tree.HoeffdingTreeClassifier(
+        splitter=splitter, grace_period=10, leaf_prediction="mc", delta=0.1
+    )
+
+    for x, y in dataset:
+        model.learn_one(x, y)
+
+    assert model.height > 0
+
+
+@pytest.mark.parametrize(
+    "dataset, splitter",
+    [
+        (get_regression_data(), tree.splitter.EBSTSplitter()),
+        (get_regression_data(), tree.splitter.TEBSTSplitter()),
+        (get_regression_data(), tree.splitter.QOSplitter()),
+        (get_regression_data(), tree.splitter.QOSplitter(allow_multiway_splits=True)),
+    ],
+)
+def test_reg_splitter(dataset, splitter):
+    model = tree.HoeffdingTreeRegressor(
+        splitter=splitter, grace_period=20, delta=0.1, leaf_prediction="mean"
+    )
+
+    for x, y in dataset:
+        model.learn_one(x, y)
+
+    assert model.height > 0
+
+
+def test_nominal_reg_splitter():
+    dataset = synth.Mv(seed=42).take(200)
+    model = tree.HoeffdingTreeRegressor(grace_period=10, leaf_prediction="mean")
+
+    for x, y in dataset:
+        model.learn_one(x, y)
+
+    assert model.height > 0
+
+    # Evaluates nominal binary splits
+    dataset = synth.Mv(seed=42).take(200)
+    model = tree.HoeffdingTreeRegressor(grace_period=10, leaf_prediction="mean", binary_split=True)
+
+    for x, y in dataset:
+        model.learn_one(x, y)
+
+    assert model.height > 0
+
+
+@pytest.mark.parametrize("n_bins", [2, 64])
+@pytest.mark.parametrize(
+    ("repeated", "other"),
+    [
+        (0.0, -1.0),
+        (0.0, 1.0),
+        (0.0, math.ulp(0.0)),
+        (1.0, math.nextafter(1.0, math.inf)),
+        (-1e308, 1e308),
+    ],
+)
+def test_static_quantizer_constant_warm_start(n_bins, repeated, other):
+    quantizer = tree.splitter.StaticQuantizer(n_bins=n_bins, warm_start=8)
+    expected = GradHessStats()
+    for i in range(1024):
+        gradients = GradHess(i % 2, 1 + i % 2)
+        weight = 1 + i % 2
+        quantizer.update(repeated, gradients, weight)
+        expected.update(gradients, weight)
+
+    assert len(quantizer) == 1
+    assert quantizer._buffer is None
+    assert len(quantizer.clone()) == 0
+
+    quantizer.update(other, GradHess(3, 5), 4)
+    bins = list(quantizer)
+    (constant_threshold, constant), (_, new) = bins if repeated < other else reversed(bins)
+    assert constant.total_weight == expected.total_weight
+    assert constant.mean.gradient == pytest.approx(expected.mean.gradient)
+    assert constant.mean.hessian == pytest.approx(expected.mean.hessian)
+    assert constant.covariance == pytest.approx(expected.covariance)
+    assert new.total_weight == 4
+    assert new.mean.gradient == 3
+
+    clone = quantizer.clone()
+    clone.update(repeated, GradHess(1, 1), 2)
+    [(threshold, stats)] = clone
+    assert threshold == constant_threshold
+    assert stats.total_weight == 2
+
+
+def test_static_quantizer_rebuilds_thresholds_from_saved_buckets():
+    quantizer = tree.splitter.StaticQuantizer(n_bins=2, warm_start=2)
+    gradients = GradHess(1, 1)
+    quantizer.update(0, gradients, 1)
+    quantizer.update(1, gradients, 1)
+    del quantizer._thresholds
+
+    restored = pickle.loads(pickle.dumps(quantizer))
+    restored.update(1, gradients, 1)
+
+    assert [stats.total_weight for _, stats in restored] == [1, 2]

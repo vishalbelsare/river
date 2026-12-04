@@ -2,12 +2,36 @@ from __future__ import annotations
 
 import abc
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from river import compose
 
 from . import base
+
+
+@runtime_checkable
+class _Composite(Protocol):
+    @property
+    def _last_step(self) -> Estimator: ...
+
+
+def unwrap_estimator(estimator: Estimator) -> Estimator:
+    """Return the terminal estimator in a nested composite estimator.
+
+    Parameters
+    ----------
+    estimator
+        An estimator that can contain nested estimators.
+
+    Returns
+    -------
+    The terminal estimator.
+
+    """
+    while isinstance(estimator, _Composite):
+        estimator = estimator._last_step
+    return estimator
 
 
 class Estimator(base.Base, abc.ABC):
@@ -64,7 +88,6 @@ class Estimator(base.Base, abc.ABC):
         TODO: this could be a cachedproperty.
 
         """
-
         tags = self._more_tags()
 
         for parent in self.__class__.__mro__:
@@ -76,8 +99,8 @@ class Estimator(base.Base, abc.ABC):
         return tags
 
     @classmethod
-    def _unit_test_params(self) -> Iterator[dict[str, Any]]:
-        """Indicates which parameters to use during unit testing.
+    def _unit_test_params(cls) -> Iterator[dict[str, Any]]:
+        """Indicate which parameters to use during unit testing.
 
         Most estimators have a default value for each of their parameters. However, in some cases,
         no default value is specified. This class method allows to circumvent this issue when the
@@ -90,7 +113,7 @@ class Estimator(base.Base, abc.ABC):
         yield {}
 
     def _unit_test_skips(self) -> set[str]:
-        """Indicates which checks to skip during unit testing.
+        """Indicate which checks to skip during unit testing.
 
         Most estimators pass the full test suite. However, in some cases, some estimators might not
         be able to pass certain checks.

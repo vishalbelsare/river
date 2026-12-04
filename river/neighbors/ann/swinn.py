@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import collections
-import functools
 import heapq
 import math
 import operator
 import random
 import typing
+from collections.abc import Iterator
 
-from river import utils
+from river import base
 from river.neighbors.base import BaseNN, DistanceFunc, FunctionWrapper
+from river.utils.vectordict import (
+    euclidean_distance_dict as _euclidean_dict_distance,
+)
 
 from .nn_vertex import Vertex
 
@@ -97,10 +100,10 @@ class SWINN(BaseNN):
         prune_prob: float = 0.0,
         n_iters: int = 10,
         seed: int | None = None,
-    ):
+    ) -> None:
         self.graph_k = graph_k
         if dist_func is None:
-            dist_func = functools.partial(utils.math.minkowski_distance, p=2)
+            dist_func = typing.cast(DistanceFunc, _euclidean_dict_distance)
         self.dist_func = dist_func
 
         self.maxlen = maxlen
@@ -116,21 +119,21 @@ class SWINN(BaseNN):
         self.n_iters = n_iters
         self.seed = seed
 
-        self._data: collections.deque[Vertex | None] = collections.deque(maxlen=self.maxlen)
+        self._data: collections.deque[Vertex] = collections.deque(maxlen=self.maxlen)
         self._uuid: int = 0
         self._rng = random.Random(self.seed)
         self._index = False
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self._data)
 
-    def __getitem__(self, i):
+    def __getitem__(self, i: int) -> Vertex:
         return self._data[i]
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[Vertex]:
         yield from self._data
 
-    def _init_graph(self):
+    def _init_graph(self) -> None:
         """Create a random nearest neighbor graph."""
         n_nodes = len(self)
 
@@ -142,9 +145,8 @@ class SWINN(BaseNN):
             self[nid].fill([self[n] for n in ns], dists)
             nodes.add(nid)
 
-    def _fix_graph(self):
+    def _fix_graph(self) -> None:
         """Connect every isolated node in the graph to their nearest neighbors."""
-
         for nid in list(Vertex._isolated):
             if not self[nid].is_isolated():
                 continue
@@ -154,7 +156,7 @@ class SWINN(BaseNN):
         # Update class property
         Vertex._isolated.clear()
 
-    def _safe_node_removal(self, nid: int):
+    def _safe_node_removal(self, nid: int) -> None:
         """Remove the oldest data point from the search graph.
 
         Make sure nodes are accessible from any given starting point after removing the oldest
@@ -164,14 +166,14 @@ class SWINN(BaseNN):
         """
         node = self[nid]
         # Get previous neighborhood info
-        rns = node.r_neighbors()[0]
-        ns = node.neighbors()[0]
+        prev_rns = node.r_neighbors()[0]
+        prev_ns = node.neighbors()[0]
         node.farewell(vertex_pool=self._data)
 
         # Nodes whose only direct neighbor was the removed node
-        rns = {rn for rn in rns if not self[rn].has_neighbors()}
+        rns = {rn for rn in prev_rns if not self[rn].has_neighbors()}
         # Nodes whose only reverse neighbor was the removed node
-        ns = {n for n in ns if not self[n].has_rneighbors()}
+        ns = {n for n in prev_ns if not self[n].has_rneighbors()}
 
         affected = list(rns | ns)
         isolated = rns.intersection(ns)
@@ -183,26 +185,23 @@ class SWINN(BaseNN):
 
         rns -= isolated
         ns -= isolated
-        ns = tuple(ns)
+        seeds = tuple(ns)
 
         # Nodes with no direct neighbors
         for rn in rns:
             seed = None
             # Check the group of nodes without reverse neighborhood for seeds
             # Thus we can join two separate groups
-            if len(ns) > 0:
-                seed = self[self._rng.choice(ns)]
+            if len(seeds) > 0:
+                seed = self[self._rng.choice(seeds)]
 
             # Use the search index to create new connections
             neighbors, dists = self._search(self[rn].item, self.graph_k, seed=seed, exclude={rn})
             self[rn].fill(neighbors, dists)
 
-        self._data[nid] = None
-        del node
-
         self._refine(affected)
 
-    def _refine(self, nodes: list[int] | None = None):
+    def _refine(self, nodes: list[int] | None = None) -> None:
         """Update the nearest neighbor graph to improve the edge distances.
 
         Parameters
@@ -211,22 +210,31 @@ class SWINN(BaseNN):
             The list of node ids for which the neighborhood refinement will be applied.
             If `None`, all nodes will have their neighborhood enhanced.
         """
+        # Cache frequently accessed attributes as locals
+        _data = self._data
+        dist_func = self.dist_func
+        graph_k = self.graph_k
+        max_candidates = self.max_candidates
+        _rng = self._rng
 
         if nodes is None:
             nodes = [n.uuid for n in self]
 
-        min_changes = self.delta * self.graph_k * len(nodes)
+        min_changes = self.delta * graph_k * len(nodes)
 
         tried = set()
         for _ in range(self.n_iters):
             total_changes = 0
 
-            new = collections.defaultdict(set)
-            old = collections.defaultdict(set)
+            # We use Any instead of a precise type because the values
+            # can be both set[int] and list[int] and using a union type
+            # confuses mypy here.
+            new: dict[int, typing.Any] = collections.defaultdict(set)
+            old: dict[int, typing.Any] = collections.defaultdict(set)
 
             # Expand undirected neighborhood
             for nid in nodes:
-                node = self[nid]
+                node = _data[nid]
                 neighbors = node.neighbors()[0]
                 flags = node.sample_flags
 
@@ -242,51 +250,51 @@ class SWINN(BaseNN):
 
             # Limits the maximum number of edges to explore and update sample flags
             for nid in nodes:
-                if len(new[nid]) > self.max_candidates:
-                    new[nid] = self._rng.sample(tuple(new[nid]), self.max_candidates)  # type: ignore
+                if len(new[nid]) > max_candidates:
+                    new[nid] = _rng.sample(tuple(new[nid]), max_candidates)
 
-                if len(old[nid]) > self.max_candidates:
-                    old[nid] = self._rng.sample(tuple(old[nid]), self.max_candidates)  # type: ignore
+                if len(old[nid]) > max_candidates:
+                    old[nid] = _rng.sample(tuple(old[nid]), max_candidates)
 
-                self[nid].sample_flags = new[nid]
+                _data[nid].sample_flags = new[nid]
 
             # Perform local joins an attempt to improve the neighborhood
             for nid in nodes:
+                new_nid = new[nid]
+                old_nid = old[nid]
                 # The origin of the join must have a boolean flag set to true
-                for n1 in new[nid]:
+                for n1 in new_nid:
+                    v1 = _data[n1]
+                    v1_edges = v1.edges
+                    v1_r_edges = v1.r_edges
+                    v1_item = v1.item
                     # Consider connections between vertices whose boolean flags are both true
-                    for n2 in new[nid]:
-                        if n1 == n2 or self[n1].is_neighbor(self[n2]):
+                    for n2 in new_nid:
+                        if n1 == n2 or n2 in v1_edges or n2 in v1_r_edges:
                             continue
 
                         if (n1, n2) in tried or (n2, n1) in tried:
                             continue
 
-                        dist = self.dist_func(self[n1].item, self[n2].item)
-                        total_changes += self[n1].push_edge(
-                            self[n2], dist, self.graph_k, self._data
-                        )
-                        total_changes += self[n2].push_edge(
-                            self[n1], dist, self.graph_k, self._data
-                        )
+                        v2 = _data[n2]
+                        dist = dist_func(v1_item, v2.item)
+                        total_changes += v1.push_edge(v2, dist, graph_k, _data)
+                        total_changes += v2.push_edge(v1, dist, graph_k, _data)
 
                         tried.add((n1, n2))
 
                     # Or one of the connections has a boolean flag set to false
-                    for n2 in old[nid]:
-                        if n1 == n2 or self[n1].is_neighbor(self[n2]):
+                    for n2 in old_nid:
+                        if n1 == n2 or n2 in v1_edges or n2 in v1_r_edges:
                             continue
 
                         if (n1, n2) in tried or (n2, n1) in tried:
                             continue
 
-                        dist = self.dist_func(self[n1].item, self[n2].item)
-                        total_changes += self[n1].push_edge(
-                            self[n2], dist, self.graph_k, self._data
-                        )
-                        total_changes += self[n2].push_edge(
-                            self[n1], dist, self.graph_k, self._data
-                        )
+                        v2 = _data[n2]
+                        dist = dist_func(v1_item, v2.item)
+                        total_changes += v1.push_edge(v2, dist, graph_k, _data)
+                        total_changes += v2.push_edge(v1, dist, graph_k, _data)
 
                         tried.add((n1, n2))
 
@@ -296,12 +304,12 @@ class SWINN(BaseNN):
 
         # Reduce the number of edges, if needed
         for n in nodes:
-            self[n].prune(self.prune_prob, self.max_candidates, self._data, self._rng)
+            _data[n].prune(self.prune_prob, max_candidates, _data, _rng)
 
         # Ensure that no node is isolated in the graph
         self._fix_graph()
 
-    def append(self, item: typing.Any, **kwargs):
+    def append(self, item: typing.Any, **kwargs: typing.Any) -> None:
         """Add a new item to the search index.
 
         Data is stored using the FIFO strategy. Both the data buffer and the search graph are updated. The
@@ -345,23 +353,28 @@ class SWINN(BaseNN):
             self._data.append(node)
         node.fill(neighbors, dists)
 
-    def _linear_scan(self, item, k):
+    def _linear_scan(self, item: typing.Any, k: int) -> tuple[list[typing.Any], list[float]]:
         # Lazy search while the warm-up period is not finished
         points = [(p.item, self.dist_func(item, p.item)) for p in self]
 
         if points:
-            return tuple(map(list, zip(*sorted(points, key=operator.itemgetter(-1))[:k])))
+            res = sorted(points, key=operator.itemgetter(-1))[:k]
+            return [i for i, _ in res], [d for _, d in res]
 
-        return None
+        return [], []
 
     def _search(
         self,
-        item,
-        k,
+        item: typing.Any,
+        k: int,
         epsilon: float = 0.1,
         seed: Vertex | None = None,
         exclude: set[int] | None = None,
-    ) -> tuple[list, list]:
+    ) -> tuple[list[typing.Any], list[float]]:
+        # Cache frequently accessed attributes as locals
+        _data = self._data
+        dist_func = self.dist_func
+
         # Limiter for the distance bound
         distance_scale = 1 + epsilon
         # Distance threshold for early stops
@@ -374,11 +387,11 @@ class SWINN(BaseNN):
             # Make sure the starting point for the search is valid
             while True:
                 # Random seed point to start the search
-                seed = self[self._rng.randint(0, len(self) - 1)]
+                seed = _data[self._rng.randint(0, len(self) - 1)]
                 if seed is not None and not seed.is_isolated() and seed.uuid not in exclude:
                     break
 
-        dist = self.dist_func(item, seed.item)
+        dist = dist_func(item, seed.item)
 
         # To avoid computing distances more than once for a given node
         visited = {seed.uuid}
@@ -392,10 +405,11 @@ class SWINN(BaseNN):
 
         c_dist, c_n = heapq.heappop(pool)
         while c_dist < distance_bound:
-            tns = [self[n] for n in c_n.all_neighbors() if n not in visited]
+            # Inline all_neighbors: edges.keys() | r_edges.keys()
+            tns = [_data[n] for n in c_n.edges.keys() | c_n.r_edges.keys() if n not in visited]
 
             for n in tns:
-                dist = self.dist_func(item, n.item)
+                dist = dist_func(item, n.item)
 
                 if len(result) < k:
                     heapq.heappush(result, (-dist, n))
@@ -416,9 +430,9 @@ class SWINN(BaseNN):
         return neighbors, dists
 
     def search(
-        self, item: typing.Any, n_neighbors: int, epsilon: float = 0.1, **kwargs
-    ) -> tuple[list, list]:
-        """Search the underlying nearest neighbor graph given a query item.
+        self, item: typing.Any, n_neighbors: int, epsilon: float = 0.1, **kwargs: typing.Any
+    ) -> tuple[list[typing.Any], list[float]]:
+        r"""Search the underlying nearest neighbor graph given a query item.
 
         In case not enough samples were observed, i.e., the number of stored samples is smaller than
         `warm_up`, then the search switches to a brute force strategy.
@@ -433,7 +447,7 @@ class SWINN(BaseNN):
             Distance bound to aid in avoiding local minima while traversing the search graph. Let $d_k$
             be the distance of the query item to current $k$-th nearest neighbor. At any given
             moment, any point whose distance to the query item is smaller than or equal to
-            $(1 + \\epsilon) * d_k$ is kept as a potential path. After every addition to the heap of
+            $(1 + \epsilon) * d_k$ is kept as a potential path. After every addition to the heap of
             candidate nodes, $d_k$ is updated.
         kwargs
             Not used in this implementation.
@@ -444,7 +458,6 @@ class SWINN(BaseNN):
             A tuple containing the id of the neighbors in the buffer and the respective distances to them.
 
         """
-
         if len(self) <= self.warm_up:
             return self._linear_scan(item, n_neighbors)
 
@@ -452,7 +465,7 @@ class SWINN(BaseNN):
         return [n.item for n in neighbors], dists
 
     def connectivity(self) -> list[int]:
-        """Get a list with the size of each connected component in the search graph.
+        r"""Get a list with the size of each connected component in the search graph.
 
         This metric provides an overview of reachability in the search index by using Kruskal's
         algorithm to build a forest of connected components.
@@ -461,7 +474,7 @@ class SWINN(BaseNN):
         a list containing a single number which is equal to `maxlen`. If that is not the case, not
         every node in the search graph can be reached from any given starting point. You may want to try
         increasing `graph_k` to improve connectivity. However, keep in mind the following aspects:
-        1) computing this metric is a costly operation ($O(E\\log V)$), where $E$ and $V$ are, respectively,
+        1) computing this metric is a costly operation ($O(E\log V)$), where $E$ and $V$ are, respectively,
         the number of edges and vertices in the search graph; 2) often, connectivity comes at the price of
         increased computational costs. Tweaking the `sample_rate` might help in such situations. The best
         possible scenario is to decrease the value of `graph_k` while keeping a single connected
@@ -491,3 +504,17 @@ class SWINN(BaseNN):
                 forest.add(frozenset(u))
 
         return [len(tree) for tree in forest]
+
+    def refresh_targets(self) -> set[base.typing.ClfTarget]:
+        """Refresh the set of classes in the window. Used by classifiers where labels are added as [1] in the vertex tuple.
+
+        This is used to clean up classes that are no longer in the window, and
+        ensure we do not consider "None" a class. It is called every `cleanup_every`
+        step, or can be called manually.
+
+        """
+        return {
+            vertex.item[1]
+            for vertex in self._data
+            if vertex is not None and vertex.item[1] is not None
+        }

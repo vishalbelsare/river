@@ -40,7 +40,6 @@ class BaggingClassifier(BaseBagging, base.Classifier):
 
     Examples
     --------
-
     In the following example three logistic regressions are bagged together. The performance is
     slightly better than when using a single logistic regression.
 
@@ -86,7 +85,6 @@ class BaggingClassifier(BaseBagging, base.Classifier):
 
     def predict_proba_one(self, x, **kwargs):
         """Averages the predictions of each classifier."""
-
         y_pred = collections.Counter()
         for classifier in self:
             y_pred.update(classifier.predict_proba_one(x, **kwargs))
@@ -117,7 +115,6 @@ class BaggingRegressor(BaseBagging, base.Regressor):
 
     Examples
     --------
-
     In the following example three logistic regressions are bagged together. The performance is
     slightly better than when using a single logistic regression.
 
@@ -283,7 +280,6 @@ class LeveragingBaggingClassifier(BaggingClassifier):
 
     Examples
     --------
-
     >>> from river import datasets
     >>> from river import ensemble
     >>> from river import evaluate
@@ -307,6 +303,10 @@ class LeveragingBaggingClassifier(BaggingClassifier):
 
     >>> evaluate.progressive_val_score(dataset, model, metric)
     F1: 88.55%
+
+    References
+    ----------
+    [^1]: Bifet, A., Holmes, G., & Pfahringer, B. (2010). Leveraging Bagging for Evolving Data Streams. In Joint European conference on machine learning and knowledge discovery in databases (pp. 135-150). Springer, Berlin, Heidelberg.
 
     """
 
@@ -341,8 +341,7 @@ class LeveragingBaggingClassifier(BaggingClassifier):
             self._bagging_fct = self._leveraging_subag
         else:
             raise ValueError(
-                f"Invalid bagging_method: {bagging_method}\n"
-                f"Valid options: {self._BAGGING_METHODS}"
+                f"Invalid bagging_method: {bagging_method}\nValid options: {self._BAGGING_METHODS}"
             )
 
     def _leveraging_bag(self, **kwargs):

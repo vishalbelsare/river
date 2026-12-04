@@ -15,7 +15,6 @@ class Max(stats.base.Univariate):
 
     Examples
     --------
-
     >>> from river import stats
 
     >>> X = [1, -4, 3, -2, 5, -6]
@@ -32,14 +31,14 @@ class Max(stats.base.Univariate):
 
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.max = -math.inf
 
-    def update(self, x):
+    def update(self, x: float) -> None:
         if x > self.max:
             self.max = x
 
-    def get(self):
+    def get(self) -> float:
         return self.max
 
 
@@ -53,7 +52,6 @@ class RollingMax(stats.base.RollingUnivariate):
 
     Examples
     --------
-
     >>> from river import stats
 
     >>> X = [1, -4, 3, -2, 2, 1]
@@ -70,17 +68,17 @@ class RollingMax(stats.base.RollingUnivariate):
 
     """
 
-    def __init__(self, window_size: int):
-        self.window = utils.SortedWindow(size=window_size)
+    def __init__(self, window_size: int) -> None:
+        self.window: utils.SortedWindow[float] = utils.SortedWindow(size=window_size)
 
     @property
-    def window_size(self):
+    def window_size(self) -> int:
         return self.window.size
 
-    def update(self, x):
+    def update(self, x: float) -> None:
         self.window.append(x)
 
-    def get(self):
+    def get(self) -> float | None:
         try:
             return self.window[-1]
         except IndexError:
@@ -97,7 +95,6 @@ class AbsMax(stats.base.Univariate):
 
     Examples
     --------
-
     >>> from river import stats
 
     >>> X = [1, -4, 3, -2, 5, -6]
@@ -114,14 +111,14 @@ class AbsMax(stats.base.Univariate):
 
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.abs_max = 0.0
 
-    def update(self, x):
+    def update(self, x: float) -> None:
         if abs(x) > self.abs_max:
             self.abs_max = abs(x)
 
-    def get(self):
+    def get(self) -> float:
         return self.abs_max
 
 
@@ -135,7 +132,6 @@ class RollingAbsMax(stats.base.RollingUnivariate):
 
     Examples
     --------
-
     >>> from river import stats
 
     >>> X = [1, -4, 3, -2, 2, 1]
@@ -152,17 +148,17 @@ class RollingAbsMax(stats.base.RollingUnivariate):
 
     """
 
-    def __init__(self, window_size: int):
-        self.window = utils.SortedWindow(size=window_size)
+    def __init__(self, window_size: int) -> None:
+        self.window: utils.SortedWindow[float] = utils.SortedWindow(size=window_size)
 
     @property
-    def window_size(self):
+    def window_size(self) -> int:
         return self.window.size
 
-    def update(self, x):
+    def update(self, x: float) -> None:
         self.window.append(abs(x))
 
-    def get(self):
+    def get(self) -> float | None:
         try:
             return self.window[-1]
         except IndexError:

@@ -12,9 +12,11 @@ from __future__ import annotations
 from . import base, synth
 from .airline_passengers import AirlinePassengers
 from .bananas import Bananas
+from .beth import BETH
 from .bikes import Bikes
 from .chick_weights import ChickWeights
 from .credit_card import CreditCard
+from .criteo import CriteoAds
 from .elec2 import Elec2
 from .higgs import Higgs
 from .http import HTTP
@@ -23,25 +25,32 @@ from .keystroke import Keystroke
 from .malicious_url import MaliciousURL
 from .movielens100k import MovieLens100K
 from .music import Music
+from .news_t import NewsT
 from .phishing import Phishing
 from .restaurants import Restaurants
 from .segment import ImageSegments
+from .shuttle import Shuttle
 from .sms_spam import SMSSpam
 from .smtp import SMTP
 from .solar_flare import SolarFlare
+from .sp500 import SP500Stocks
 from .taxis import Taxis
 from .trec07 import TREC07
 from .trump_approval import TrumpApproval
+from .twitch_chat import TwitchChat
 from .water_flow import WaterFlow
 from .web_traffic import WebTraffic
+from .yeast import Yeast
 
 __all__ = [
     "AirlinePassengers",
     "Bananas",
+    "BETH",
     "base",
     "Bikes",
     "ChickWeights",
     "CreditCard",
+    "CriteoAds",
     "Elec2",
     "Higgs",
     "HTTP",
@@ -51,23 +60,27 @@ __all__ = [
     "MaliciousURL",
     "MovieLens100K",
     "Music",
+    "NewsT",
     "Phishing",
     "Restaurants",
+    "Shuttle",
     "SMSSpam",
     "SMTP",
     "SolarFlare",
+    "SP500Stocks",
     "synth",
     "Taxis",
     "TREC07",
     "TrumpApproval",
+    "TwitchChat",
     "WaterFlow",
     "WebTraffic",
+    "Yeast",
 ]
 
 
 def _docs_overview(print):
     """For website documentation purposes."""
-
     import collections
 
     import pandas as pd
@@ -80,7 +93,7 @@ def _docs_overview(print):
         dataset = eval(dataset_name)()
 
         details = {
-            "Name": f"[{dataset_name}](../datasets/{dataset_name})",
+            "Name": f"[{dataset_name}](datasets/{dataset_name})",
             "Samples": dataset.n_samples,
             "Features": dataset.n_features,
             "Sparse": "✔️" if dataset.sparse else "",

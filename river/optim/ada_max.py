@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import collections
 
-from river import optim
+from river import base, optim
+from river.optim.base import DictLike
 
 __all__ = ["AdaMax"]
 
@@ -24,7 +25,6 @@ class AdaMax(optim.base.Optimizer):
 
     Examples
     --------
-
     >>> from river import datasets
     >>> from river import evaluate
     >>> from river import linear_model
@@ -45,20 +45,26 @@ class AdaMax(optim.base.Optimizer):
 
     References
     ----------
-    [^1]: [Kingma, D.P. and Ba, J., 2014. Adam: A method for stochastic optimization. arXiv preprint arXiv:1412.6980.](https://arxiv.org/pdf/1412.6980.pdf)
-    [^2]: [Ruder, S., 2016. An overview of gradient descent optimization algorithms. arXiv preprint arXiv:1609.04747.](http://ruder.io/optimizing-gradient-descent/index.html#adamax)
+    [^1]: [Kingma, D.P. and Ba, J., 2015. Adam: A method for stochastic optimization. In Third International Conference on Learning Representations (ICLR 2005)](https://arxiv.org/pdf/1412.6980.pdf)
+    [^2]: [Ruder, S., 2016. An overview of gradient descent optimization algorithms. arXiv preprint arXiv:1609.04747.](https://www.ruder.io/optimizing-gradient-descent/#adamax)
 
     """
 
-    def __init__(self, lr=0.1, beta_1=0.9, beta_2=0.999, eps=1e-8):
+    def __init__(
+        self,
+        lr: int | float | optim.base.Scheduler = 0.1,
+        beta_1: float = 0.9,
+        beta_2: float = 0.999,
+        eps: float = 1e-8,
+    ):
         super().__init__(lr)
         self.beta_1 = beta_1
         self.beta_2 = beta_2
         self.eps = eps
-        self.m = collections.defaultdict(float)
-        self.u = collections.defaultdict(float)
+        self.m: dict[base.typing.FeatureName, float] = collections.defaultdict(float)
+        self.u: dict[base.typing.FeatureName, float] = collections.defaultdict(float)
 
-    def _step_with_dict(self, w, g):
+    def _step_with_dict(self, w: DictLike, g: DictLike) -> DictLike:
         # Correct bias for `m`
         learning_rate = self.learning_rate / (1 - self.beta_1 ** (self.n_iterations + 1))
 

@@ -5,6 +5,7 @@ import collections
 import operator
 
 from river import base, stats, utils
+from river.base.estimator import unwrap_estimator
 
 __all__ = [
     "BinaryMetric",
@@ -39,11 +40,11 @@ class Metric(base.Base, abc.ABC):
 
     @abc.abstractmethod
     def works_with(self, model: base.Estimator) -> bool:
-        """Indicates whether or not a metric can work with a given model."""
+        """Indicate whether or not a metric can work with a given model."""
 
     @property
     def works_with_weights(self) -> bool:
-        """Indicate whether the model takes into consideration the effect of sample weights"""
+        """Indicate whether the model takes into consideration the effect of sample weights."""
         return True
 
     def is_better_than(self, other) -> bool:
@@ -89,25 +90,17 @@ class ClassificationMetric(Metric):
         self.cm = cm
 
     def update(self, y_true, y_pred, w=1.0) -> None:
-        self.cm.update(
-            y_true,
-            y_pred,
-            w=w,
-        )
+        self.cm.update(y_true, y_pred, w=w)
 
     def revert(self, y_true, y_pred, w=1.0) -> None:
-        self.cm.revert(
-            y_true,
-            y_pred,
-            w=w,
-        )
+        self.cm.revert(y_true, y_pred, w=w)
 
     @property
     def bigger_is_better(self):
         return True
 
     def works_with(self, model) -> bool:
-        return utils.inspect.isclassifier(model)
+        return isinstance(unwrap_estimator(model), base.Classifier)
 
     @property
     def requires_labels(self):
@@ -145,6 +138,7 @@ class BinaryMetric(ClassificationMetric):
     def __init__(self, cm=None, pos_val=True):
         super().__init__(cm)
         self.pos_val = pos_val
+        self._requires_labels = self.requires_labels
 
     def update(
         self,
@@ -152,7 +146,7 @@ class BinaryMetric(ClassificationMetric):
         y_pred: bool | float | dict[bool, float],
         w=1.0,
     ) -> None:
-        if self.requires_labels:
+        if self._requires_labels:
             y_pred = y_pred == self.pos_val
         return super().update(y_true == self.pos_val, y_pred, w)
 
@@ -162,7 +156,7 @@ class BinaryMetric(ClassificationMetric):
         y_pred: bool | float | dict[bool, float],
         w=1.0,
     ) -> None:
-        if self.requires_labels:
+        if self._requires_labels:
             y_pred = y_pred == self.pos_val
         return super().revert(y_true == self.pos_val, y_pred, w)
 
@@ -180,7 +174,7 @@ class MultiClassMetric(ClassificationMetric):
     """
 
     def works_with(self, model) -> bool:
-        return utils.inspect.isclassifier(model) or utils.inspect.isclusterer(model)
+        return isinstance(unwrap_estimator(model), base.Classifier | base.Clusterer)
 
 
 class RegressionMetric(Metric):
@@ -201,7 +195,7 @@ class RegressionMetric(Metric):
         return False
 
     def works_with(self, model) -> bool:
-        return utils.inspect.isregressor(model)
+        return isinstance(unwrap_estimator(model), base.Regressor)
 
     def __add__(self, other) -> Metrics:
         if not isinstance(other, RegressionMetric):
@@ -232,13 +226,13 @@ class Metrics(Metric, collections.UserList):
         if hasattr(self, "requires_labels") and not self.requires_labels:
             for m in self:
                 if m.requires_labels:
-                    m.update(y_true, max(y_pred, key=y_pred.get))
+                    m.update(y_true, max(y_pred, key=y_pred.get), w)
                 else:
-                    m.update(y_true, y_pred)
+                    m.update(y_true, y_pred, w)
             return
 
         for m in self:
-            m.update(y_true, y_pred)
+            m.update(y_true, y_pred, w)
 
     def revert(self, y_true, y_pred, w=1.0) -> None:
         # If the metrics are classification metrics, then we have to handle the case where some
@@ -295,7 +289,7 @@ class WrapperMetric(Metric):
     @property
     @abc.abstractmethod
     def metric(self):
-        """Gives access to the wrapped metric."""
+        """Give access to the wrapped metric."""
 
     def get(self):
         return self.metric.get()
@@ -344,9 +338,7 @@ class MeanMetric(abc.ABC):
 
 
 class ClusteringMetric(base.Base, abc.ABC):
-    """
-    Mother class of all internal clustering metrics.
-    """
+    """Mother class of all internal clustering metrics."""
 
     # Define the format specification used for string representation.
     _fmt = ",.6f"  # Use commas to separate big numbers and show 6 decimals
@@ -369,9 +361,9 @@ class ClusteringMetric(base.Base, abc.ABC):
         """Indicates if a high value is better than a low one or not."""
 
     def works_with(self, model: base.Estimator) -> bool:
-        """Indicates whether or not a metric can work with a given model."""
-        return utils.inspect.isclusterer(model)
+        """Indicate whether or not a metric can work with a given model."""
+        return isinstance(unwrap_estimator(model), base.Clusterer)
 
     def __repr__(self):
-        """Returns the class name along with the current value of the metric."""
+        """Return the class name along with the current value of the metric."""
         return f"{self.__class__.__name__}: {self.get():{self._fmt}}".rstrip("0")

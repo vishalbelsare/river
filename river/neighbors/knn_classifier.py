@@ -1,11 +1,20 @@
 from __future__ import annotations
 
-import functools
+import typing
+from collections.abc import Iterator
 
 from river import base, utils
 from river.neighbors import SWINN
+from river.utils.vectordict import (
+    euclidean_distance_dict as _euclidean_dict_distance,
+)
 
-from .base import BaseNN, FunctionWrapper
+from .base import (
+    BaseNN,
+    DistanceFunc,
+    FunctionWrapper,
+    _euclidean_tuple_distance,
+)
 
 
 class KNNClassifier(base.Classifier):
@@ -68,7 +77,7 @@ class KNNClassifier(base.Classifier):
     ... )
 
     >>> evaluate.progressive_val_score(dataset, model, metrics.Accuracy())
-    Accuracy: 89.59%
+    Accuracy: 89.51%
 
     """
 
@@ -79,14 +88,18 @@ class KNNClassifier(base.Classifier):
         weighted: bool = True,
         cleanup_every: int = 0,
         softmax: bool = False,
-    ):
+    ) -> None:
         self.n_neighbors = n_neighbors
 
+        _default_dist = typing.cast(DistanceFunc, _euclidean_dict_distance)
         if engine is None:
-            engine = SWINN(dist_func=functools.partial(utils.math.minkowski_distance, p=2))
+            engine = SWINN(dist_func=_default_dist)
 
         if not isinstance(engine.dist_func, FunctionWrapper):
-            engine.dist_func = FunctionWrapper(engine.dist_func)
+            if engine.dist_func is _default_dist:
+                engine.dist_func = _euclidean_tuple_distance  # type: ignore[assignment]
+            elif engine.dist_func is not _euclidean_tuple_distance:
+                engine.dist_func = FunctionWrapper(engine.dist_func)
 
         self.engine = engine
         self.weighted = weighted
@@ -99,21 +112,22 @@ class KNNClassifier(base.Classifier):
         self._nn: BaseNN = self.engine.clone(include_attributes=True)
 
     @property
-    def _multiclass(self):
+    def _multiclass(self) -> bool:
         return True
 
     @classmethod
-    def _unit_test_params(cls):
+    def _unit_test_params(cls) -> Iterator[dict[str, typing.Any]]:
         from river.neighbors import LazySearch
 
         yield {
             "n_neighbors": 3,
             "engine": LazySearch(
-                window_size=30, dist_func=functools.partial(utils.math.minkowski_distance, p=2)
+                window_size=30,
+                dist_func=typing.cast(DistanceFunc, _euclidean_dict_distance),
             ),
         }
 
-    def clean_up_classes(self):
+    def clean_up_classes(self) -> None:
         """Clean up classes added to the window.
 
         Classes that are added (and removed) from the window may no longer be valid.
@@ -122,11 +136,14 @@ class KNNClassifier(base.Classifier):
         `cleanup_every` step, or can be called manually.
 
         """
-        self.classes = {x for x in self.window if x[0][1] is not None}
+        self.classes = self._nn.refresh_targets()
 
-    def learn_one(self, x, y):
-        # Update the data buffer
-        self._nn.append((x, y))
+    def learn_one(
+        self, x: dict[base.typing.FeatureName, typing.Any], y: base.typing.ClfTarget
+    ) -> None:
+        # Copy x so the caller can safely mutate the input dict after learn_one
+        # without disturbing the stored neighbours.
+        self._nn.append((dict(x), y))
 
         # Update the set of known classes
         self.classes.add(y)
@@ -134,8 +151,8 @@ class KNNClassifier(base.Classifier):
         # Ensure classes known to instance reflect window
         self._run_class_cleanup()
 
-    def _run_class_cleanup(self):
-        """Helper function to run class cleanup, accounting for _cleanup_counter."""
+    def _run_class_cleanup(self) -> None:
+        """Run class cleanup, accounting for _cleanup_counter."""
         # clean up classes every cleanup_every steps
         if self.cleanup_every:
             self._cleanup_counter -= 1
@@ -143,20 +160,19 @@ class KNNClassifier(base.Classifier):
                 self.clean_up_classes()
                 self._cleanup_counter = self.cleanup_every
 
-    def predict_proba_one(self, x, **kwargs):
-        nearest = self._nn.search((x, None), n_neighbors=self.n_neighbors, **kwargs)
+    def predict_proba_one(
+        self, x: dict[base.typing.FeatureName, typing.Any], **kwargs: typing.Any
+    ) -> dict[base.typing.ClfTarget, float]:
+        neighbors, distances = self._nn.search((x, None), n_neighbors=self.n_neighbors, **kwargs)
 
         # Default prediction for every class we know is 0.
         # If class_cleanup is false this can include classes not in window
         y_pred = {c: 0.0 for c in self.classes}
 
         # No nearest points? Return the default (normalized)
-        # Note that normalization otherwise happens at the end
-        if not nearest:
+        if not neighbors:
             default_pred = 1 / len(self.classes) if self.classes else 0.0
             return {c: default_pred for c in self.classes}
-
-        neighbors, distances = nearest
 
         # If the closest is an exact match AND has a class, return it
         if distances[0] == 0 and neighbors[0][1] is not None:
@@ -177,7 +193,7 @@ class KNNClassifier(base.Classifier):
 
         # Normalize votes into real [0, 1] probabilities
         if self.softmax:
-            return utils.math.softmax(y_pred)
+            return utils.math.softmax(y_pred)  # type: ignore[return-value]
 
         # Otherwise normalize by the total sum
         total = sum(y_pred.values())

@@ -1,14 +1,23 @@
 from __future__ import annotations
 
 import abc
-import numbers
 import random
 import typing
 
 from river import base
 
-ID = typing.Union[str, int]  # noqa: UP007
-Reward = typing.Union[numbers.Number, bool]  # noqa: UP007
+if typing.TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+
+    from river import utils
+
+    Weight = typing.TypeVar("Weight")
+    Weights = dict[typing.Hashable, Weight] | utils.VectorDict[typing.Hashable, Weight]
+    LatentVector = float | np.floating[typing.Any] | NDArray[np.floating[typing.Any]]
+
+Context = dict[base.typing.FeatureName, typing.Any]
+Reward = float
 
 
 __all__ = ["Ranker"]
@@ -29,11 +38,13 @@ class Ranker(base.Estimator):
         self._rng = random.Random(seed)
 
     @property
-    def is_contextual(self):
+    def is_contextual(self) -> bool:
         return False
 
     @abc.abstractmethod
-    def learn_one(self, user: ID, item: ID, y: Reward, x: dict | None = None) -> None:
+    def learn_one(
+        self, user: typing.Hashable, item: typing.Hashable, y: Reward, x: Context | None = None
+    ) -> None:
         """Fits a `user`-`item` pair and a real-valued target `y`.
 
         Parameters
@@ -50,7 +61,9 @@ class Ranker(base.Estimator):
         """
 
     @abc.abstractmethod
-    def predict_one(self, user: ID, item: ID, x: dict | None = None) -> Reward:
+    def predict_one(
+        self, user: typing.Hashable, item: typing.Hashable, x: Context | None = None
+    ) -> Reward:
         """Predicts the target value of a set of features `x`.
 
         Parameters
@@ -68,7 +81,9 @@ class Ranker(base.Estimator):
 
         """
 
-    def rank(self, user: ID, items: set[ID], x: dict | None = None) -> list[ID]:
+    def rank(
+        self, user: typing.Hashable, items: set[typing.Hashable], x: Context | None = None
+    ) -> list[typing.Hashable]:
         """Rank models by decreasing order of preference for a given user.
 
         Parameters
@@ -82,7 +97,7 @@ class Ranker(base.Estimator):
 
         """
         preferences = {item: self.predict_one(user, item, x) for item in items}
-        return sorted(preferences, key=preferences.__getitem__, reverse=True)  # type: ignore[arg-type]
+        return sorted(preferences, key=preferences.__getitem__, reverse=True)
 
-    def _unit_test_skips(self):
+    def _unit_test_skips(self) -> set[str]:
         return {"check_emerging_features", "check_disappearing_features"}

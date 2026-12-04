@@ -72,7 +72,6 @@ class LDA(base.Transformer):
 
     Examples
     --------
-
     >>> from river import compose
     >>> from river import feature_extraction
     >>> from river import preprocessing
@@ -147,12 +146,18 @@ class LDA(base.Transformer):
         self.word_to_index: dict[str, int] = {}
         self.index_to_word: dict[int, str] = {}
 
-        self.nu_1: defaultdict = defaultdict(functools.partial(np.ones, 1))
+        self.nu_1: defaultdict = defaultdict(functools.partial(np.ones, 1))  # type: ignore[misc]
         self.nu_2: defaultdict = defaultdict(functools.partial(np.array, [self.alpha_beta]))
 
         for topic in range(self.n_components):
             self.nu_1[topic] = np.ones(1)
             self.nu_2[topic] = np.array([self.alpha_beta])
+
+    def _unit_test_skips(self):
+        # LDA's stochastic Gibbs sampling and vocabulary indexing depend on the
+        # order in which words are observed, so feature-order independence does
+        # not apply.
+        return {"check_shuffle_features_no_impact"}
 
     def learn_transform_one(self, x: dict) -> dict:
         """Equivalent to `lda.learn_one(x).transform_one(x)`s, but faster.
@@ -166,7 +171,6 @@ class LDA(base.Transformer):
         Component attributions for the input document.
 
         """
-
         # Updates number of documents:
         self.counter += 1
 
@@ -213,7 +217,8 @@ class LDA(base.Transformer):
 
     def _update_indexes(self, word_list: typing.Iterable[str]):
         """
-        Adds the words of the document to the index if they are not part of the current vocabulary.
+        Add the words of the document to the index if they are not part of the current vocabulary.
+
         Updates of the number of distinct words seen.
 
         Parameters
@@ -231,7 +236,7 @@ class LDA(base.Transformer):
 
     @classmethod
     def _compute_weights(cls, n_components: int, nu_1: dict, nu_2: dict) -> tuple[dict, dict]:
-        """Calculates the vocabulary weighting according to the word distribution present in the
+        """Calculate the vocabulary weighting according to the word distribution present in the
         vocabulary.
 
         The Psi function is the logarithmic derivative of the gamma function.

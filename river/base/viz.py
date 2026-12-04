@@ -48,13 +48,24 @@ def pipeline_to_html(pipeline: compose.Pipeline) -> ET.Element:
     div = ET.Element("div", attrib={"class": "river-component river-pipeline"})
 
     for step in pipeline.steps.values():
-        div.append(to_html(step))
+        if step is not None:
+            div.append(to_html(step))
 
     return div
 
 
 def union_to_html(union: compose.TransformerUnion) -> ET.Element:
     div = ET.Element("div", attrib={"class": "river-component river-union"})
+
+    details = ET.Element("details", attrib={"class": "river-details"})
+    div.append(details)
+
+    summary = ET.Element("summary", attrib={"class": "river-summary"})
+    details.append(summary)
+
+    pre = ET.Element("pre", attrib={"class": "river-estimator-name"})
+    pre.text = "TransformerUnion"
+    summary.append(pre)
 
     for transformer in union.transformers.values():
         div.append(to_html(transformer))
@@ -101,12 +112,13 @@ CSS = """
 
 .river-union {
     display: flex;
-    flex-direction: row;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
     padding: 1em;
     border-style: solid;
     background: white;
+    max-width: max-content;
 }
 
 .river-wrapper {
@@ -129,22 +141,14 @@ CSS = """
     margin-top: 2em;
 }
 
-.river-union > .river-estimator {
-    margin-top: 0;
-}
-
-.river-union > .river-component {
-    margin-top: 0;
-}
-
-.river-union > .pipeline {
-    margin-top: 0;
-}
-
 /* Spacing within a union of estimators */
 
+.river-union > .river-estimator {
+    margin-top: 1em;
+}
+
 .river-union > .river-component + .river-component {
-    margin-left: 1em;
+    margin-top: 1em;
 }
 
 /* Typography */

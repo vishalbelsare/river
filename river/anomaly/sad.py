@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from river import anomaly, stats
+import math
+
+from river import base, stats
 
 __all__ = ["StandardAbsoluteDeviation"]
 
 
-class StandardAbsoluteDeviation(anomaly.base.SupervisedAnomalyDetector):
+class StandardAbsoluteDeviation(base.SupervisedAnomalyDetector):
     r"""Standard Absolute Deviation (SAD).
 
     SAD is the model that calculates the anomaly score by using the deviation from the mean/median, divided by the
@@ -34,7 +36,6 @@ class StandardAbsoluteDeviation(anomaly.base.SupervisedAnomalyDetector):
 
     Examples
     --------
-
     >>> import random
     >>> from river import anomaly
     >>> from river import stats
@@ -68,6 +69,6 @@ class StandardAbsoluteDeviation(anomaly.base.SupervisedAnomalyDetector):
         self.sub_stat.update(y)
 
     def score_one(self, x, y):
-        score = (y - self.sub_stat.get()) / (self.variance.get() ** 0.5 + 1e-10)
+        score = (y - self.sub_stat.get()) / (math.sqrt(self.variance.get()) + 1e-10)
 
         return abs(score)

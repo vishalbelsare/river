@@ -12,7 +12,6 @@ class PreviousImputer(base.Transformer):
 
     Examples
     --------
-
     >>> from river import preprocessing
 
     >>> imputer = preprocessing.PreviousImputer()
@@ -35,6 +34,8 @@ class PreviousImputer(base.Transformer):
                 self._latest[i] = v
 
     def transform_one(self, x):
+        # Transformers are supposed to be pure, therefore we make a copy of the features
+        x = x.copy()
         for i, v in x.items():
             if v is None:
                 x[i] = self._latest.get(i)
@@ -60,7 +61,6 @@ class StatImputer(base.Transformer):
 
     Examples
     --------
-
     >>> from river import preprocessing
     >>> from river import stats
 
@@ -225,7 +225,7 @@ class StatImputer(base.Transformer):
         return x
 
 
-class Constant(stats.base.Univariate):
+class Constant(stats.base.Univariate[typing.Any]):
     """Implements the `stats.base.Univariate` interface but always returns the same value.
 
     Parameters
